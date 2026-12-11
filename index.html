@@ -75,8 +75,8 @@ async function unseal(p) {
 }
 
 // ── Supabase 실시간 방송(Phoenix 웹소켓). 저장 없이 같은 방에 있는 쪽에 전달만 한다.
-function rt(onMsg, onState) {
-  const T = 'realtime:' + cfg.room;
+function rt(onMsg, onState, topic) {
+  const T = 'realtime:' + (topic || cfg.room);
   let ws, n = 0, hb = 0, joined = false, lastIn = Date.now();
   const q = [];
   const raw = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
@@ -111,7 +111,8 @@ const store = {
   get: k => { try { return JSON.parse(sessionStorage.getItem(cfg.room + ':' + k)); } catch (e) { return null; } },
   set: (k, v) => sessionStorage.setItem(cfg.room + ':' + k, JSON.stringify(v)),
 };
-let me = null, act = null, at = 0, link = null, ended = false, parts = null;
+// link: 반 전체 통로(번호 고르기·끝내기), mine: 내 번호만의 통로(방 이름.토큰). 내 답·점수는 내 통로로만 가서 다른 태블릿에 퍼지지 않는다.
+let me = null, act = null, at = 0, link = null, mine = null, ended = false, parts = null;
 // 이 기기의 표: 번호를 처음 고른 기기만 그 번호로 들어가게 선생님 쪽이 확인한다(새로 고침·재접속은 같은 기기라 괜찮음)
 const DEV = (() => {
   try {
@@ -146,11 +147,11 @@ addEventListener('message', e => {
   const m = e.data;
   if (!m || m.lhGame !== 'score' || !Number.isFinite(+m.score)) return;
   const now = Date.now();
-  if (!m.over && now - lastScoreAt < 1000) return;  // 점수는 1초에 한 번까지만 보낸다(끝났을 때는 바로)
+  if (!m.over && now - lastScoreAt < 3000) return;  // 점수는 3초에 한 번까지만 보낸다(끝났을 때는 바로). Supabase 무료 한도(월 200만 건) 아끼기
   lastScoreAt = now;
   send({t: 'score', tok: me.tok, dev: DEV, score: Math.max(0, Math.min(1e9, Math.round(+m.score))), over: !!m.over});
 });
-const send = async obj => link && link.push(await seal(obj));
+const send = async obj => { const l = obj.tok ? mine : link; if (l) l.push(await seal(obj)); };
 
 function progress() {
   const n = act ? act.items.length : 0;
@@ -158,22 +159,50 @@ function progress() {
   document.getElementById('cnt').textContent = n ? `${Math.min(at + 1, n)} / ${n}` : '';
 }
 
+// 이미 다른 기기가 들어간 번호(선생님 쪽이 알려 줌)는 회색으로 막아 누를 수 없게 한다
+let used = [], pickGrid = null;
+function drawSeats() {
+  if (!pickGrid) return;
+  [...pickGrid.children].forEach((b, i) => {
+    const taken = used.includes(cfg.nums[i]);
+    b.disabled = taken;
+    b.textContent = cfg.nums[i] + '번' + (taken ? ' 🔒' : '');
+    b.style.opacity = taken ? '.35' : '';
+  });
+}
 function pickNumber() {
   const grid = h('div', 'grid');
   cfg.nums.forEach((num, i) => {
     const b = h('button', 'num', num + '번');
-    b.onclick = () => { me = {num, tok: cfg.toks[i]}; store.set('me', me); start(); };
+    b.onclick = () => { if (used.includes(num)) return; pickGrid = null; me = {num, tok: cfg.toks[i]}; store.set('me', me); start(); };
     grid.append(b);
   });
-  show(h('h1', null, '내 번호를 눌러요'), grid);
+  pickGrid = grid;
+  drawSeats();
+  show(h('h1', null, '내 번호를 눌러요'), h('p', 'small', '🔒 는 다른 친구가 이미 들어간 번호예요'), grid);
+  connect();
+  send({t: 'seats?'});
 }
+function connect() { if (!link) link = rt(onMsg, () => {}); }
 
 async function start() {
   document.getElementById('who').textContent = me.num + '번';
   show(h('h1', null, '선생님이 활동을 보내 주고 있어요'), h('p', 'small', '잠깐만 기다려요'));
-  link = rt(async p => {
+  connect();
+  if (!mine) mine = rt(onMsg, () => {}, cfg.room + '.' + me.tok);
+  for (let n = 0; !act && !ended; n++) {
+    await send({t: 'hi', tok: me.tok, dev: DEV});
+    if (n === 4 && !act && !ended)  // 15초 넘게 답이 없으면 대개 끝난 방(예전 QR)이다
+      show(h('h1', null, '선생님 화면에서 답이 없어요'), h('p', null, '선생님 화면의 QR을 새로 찍어 들어와요. (지금도 계속 기다리고 있어요)'));
+    await wait(3000);
+  }
+}
+
+async function onMsg(p) {
     const m = await unseal(p);
     if (!m) return;
+    if (m.t === 'seats' && Array.isArray(m.used)) { used = m.used.map(String); drawSeats(); return; }
+    if (!me && m.t !== 'end') return;
     if (m.t === 'end') { ended = true; show(h('h1', null, '활동이 끝났어요'), h('p', null, '선생님을 봐요 👀')); return; }
     if (m.t === 'taken' && m.tok === me.tok && m.dev === DEV) {  // 이 번호는 다른 기기가 먼저 들어갔다
       ended = true;
@@ -205,13 +234,6 @@ async function start() {
       at = Math.min(store.get('at') || 0, act.items.length);
       render();
     }
-  }, () => {});
-  for (let n = 0; !act && !ended; n++) {
-    await send({t: 'hi', tok: me.tok, dev: DEV});
-    if (n === 4 && !act && !ended)  // 15초 넘게 답이 없으면 대개 끝난 방(예전 QR)이다
-      show(h('h1', null, '선생님 화면에서 답이 없어요'), h('p', null, '선생님 화면의 QR을 새로 찍어 들어와요. (지금도 계속 기다리고 있어요)'));
-    await wait(3000);
-  }  // 선생님 쪽이 받을 때까지 인사를 되풀이
 }
 
 function next(report) {
