@@ -206,7 +206,12 @@ async function start() {
       render();
     }
   }, () => {});
-  while (!act && !ended) { await send({t: 'hi', tok: me.tok, dev: DEV}); await wait(3000); }  // 선생님 쪽이 받을 때까지 인사를 되풀이
+  for (let n = 0; !act && !ended; n++) {
+    await send({t: 'hi', tok: me.tok, dev: DEV});
+    if (n === 4 && !act && !ended)  // 15초 넘게 답이 없으면 대개 끝난 방(예전 QR)이다
+      show(h('h1', null, '선생님 화면에서 답이 없어요'), h('p', null, '선생님 화면의 QR을 새로 찍어 들어와요. (지금도 계속 기다리고 있어요)'));
+    await wait(3000);
+  }  // 선생님 쪽이 받을 때까지 인사를 되풀이
 }
 
 function next(report) {
