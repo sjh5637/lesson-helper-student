@@ -192,7 +192,7 @@ async function start() {
   if (!mine) mine = rt(onMsg, () => {}, cfg.room + '.' + me.tok);
   for (let n = 0; !act && !ended; n++) {
     await send({t: 'hi', tok: me.tok, dev: DEV});
-    if (n === 4 && !act && !ended)  // 15초 넘게 답이 없으면 대개 끝난 방(예전 QR)이다
+    if (n === 4 && !act && !ended && !parts)  // 15초 넘게 답이 없으면 대개 끝난 방(예전 QR)이다
       show(h('h1', null, '선생님 화면에서 답이 없어요'), h('p', null, '선생님 화면의 QR을 새로 찍어 들어와요. (지금도 계속 기다리고 있어요)'));
     await wait(3000);
   }
@@ -216,10 +216,11 @@ async function onMsg(p) {
         : show(h('h1', null, me.num + '번은 다른 기기가 쓰고 있어요'), h('p', null, '내 번호가 맞는지 확인해요. 맞으면 선생님께 말해요.'), b);
     }
     if (m.t === 'act' && m.tok === me.tok && m.dev === DEV && !act) {  // 조각으로 온다: 다 모이면 이어 붙인다
-      if (!Number.isInteger(m.of) || m.of < 1 || m.of > 100 || !Number.isInteger(m.part) || m.part < 0 || m.part >= m.of) return;
+      if (!Number.isInteger(m.of) || m.of < 1 || m.of > 400 || !Number.isInteger(m.part) || m.part < 0 || m.part >= m.of) return;
       if (!parts || parts.length !== m.of) parts = new Array(m.of).fill(null);
       parts[m.part] = String(m.data || '');
-      if (parts.some(x => x === null)) return;
+      const got1 = parts.filter(x => x !== null).length;
+      if (got1 < m.of) { if (m.of > 2) show(h('h1', null, '게임을 받고 있어요'), h('p', null, Math.round(100 * got1 / m.of) + '%')); return; }
       let got;
       try { got = JSON.parse(parts.join('')); } catch (e) { parts = null; return; }
       act = got;
