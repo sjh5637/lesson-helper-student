@@ -137,7 +137,9 @@ function playGame(a) {
   f.setAttribute('allow', 'fullscreen');
   f.style.cssText = 'border:0;width:100vw;height:100vh;display:block;background:#000';
   const g = String(a.game), head = /<head[^>]*>/i.exec(g);  // doctype 앞에 넣으면 화면 배치 방식이 바뀌어 <head> 바로 뒤에 넣는다
-  const csp = a.net ? NET_CSP : GAME_CSP;
+  // 수업 게임이면 이 번호의 문제·난이도를 window.LH_DATA로 넣는다(번호마다 다름)
+  const data = a.gdata && typeof a.gdata === 'object' ? `<script>window.LH_DATA=${JSON.stringify(a.gdata).replace(/</g, '\\u003c')};<\/script>` : '';
+  const csp = (a.net ? NET_CSP : GAME_CSP) + data;
   f.srcdoc = head ? g.slice(0, head.index + head[0].length) + csp + g.slice(head.index + head[0].length) : csp + g;
   gameFrame = f;
   show(f);
@@ -149,7 +151,8 @@ addEventListener('message', e => {
   const now = Date.now();
   if (!m.over && now - lastScoreAt < 3000) return;  // 점수는 3초에 한 번까지만 보낸다(끝났을 때는 바로). Supabase 무료 한도(월 200만 건) 아끼기
   lastScoreAt = now;
-  send({t: 'score', tok: me.tok, dev: DEV, score: Math.max(0, Math.min(1e9, Math.round(+m.score))), over: !!m.over});
+  const cnt = v => Number.isFinite(+v) && v !== null && v !== '' ? Math.max(0, Math.min(1e6, Math.round(+v))) : undefined;
+  send({t: 'score', tok: me.tok, dev: DEV, score: Math.max(0, Math.min(1e9, Math.round(+m.score))), over: !!m.over, right: cnt(m.right), wrong: cnt(m.wrong)});
 });
 const send = async obj => { const l = obj.tok ? mine : link; if (l) l.push(await seal(obj)); };
 
