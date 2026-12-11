@@ -77,16 +77,22 @@ async function unseal(p) {
 // ── Supabase 실시간 방송(Phoenix 웹소켓). 저장 없이 같은 방에 있는 쪽에 전달만 한다.
 function rt(onMsg, onState) {
   const T = 'realtime:' + cfg.room;
-  let ws, n = 0, hb = 0, joined = false;
+  let ws, n = 0, hb = 0, joined = false, lastIn = Date.now();
   const q = [];
   const raw = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
   const open = () => {
+    lastIn = Date.now();
     ws = new WebSocket(`wss://${cfg.ref}.supabase.co/realtime/v1/websocket?apikey=${encodeURIComponent(cfg.key)}&vsn=1.0.0`);
     ws.onopen = () => {
       raw({topic: T, event: 'phx_join', payload: {config: {broadcast: {self: false, ack: false}, presence: {key: ''}, private: false}}, ref: String(++n), join_ref: '1'});
-      hb = setInterval(() => raw({topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(++n)}), 25000);
+      clearInterval(hb);
+      hb = setInterval(() => {  // 40초 넘게 아무것도 안 오면(태블릿이 잠들었다 깨는 등) 다시 잇는다
+        if (Date.now() - lastIn > 40000) { try { ws.close(); } catch (e) {} return; }
+        raw({topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(++n)});
+      }, 15000);
     };
     ws.onmessage = e => {
+      lastIn = Date.now();
       const m = JSON.parse(e.data);
       if (m.topic !== T) return;
       if (m.event === 'phx_reply' && !joined && m.payload && m.payload.status === 'ok') { joined = true; onState(true); q.splice(0).forEach(push); }
@@ -94,6 +100,7 @@ function rt(onMsg, onState) {
     };
     ws.onclose = () => { clearInterval(hb); joined = false; onState(false); setTimeout(open, 2000); };
   };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastIn > 30000) { try { ws.close(); } catch (e) {} } });  // 화면이 다시 켜지면 바로 확인
   const push = p => joined ? raw({topic: T, event: 'broadcast', payload: {type: 'broadcast', event: 'm', payload: p}, ref: String(++n), join_ref: '1'}) : q.push(p);
   open();
   return {push};
